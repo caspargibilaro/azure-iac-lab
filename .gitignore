@@ -13,3 +13,15 @@ terraform.tfstate.backup
 # OS
 .DS_Store
 Thumbs.db
+# Terraform state files
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+
+# Ansible inventory (contains IPs)
+mysql/inventory.ini
+mysql/inventory.ini.bak
+
+# Terraform lock files
+.terraform.lock.hcl
+.terraform/

@@ -1,0 +1,128 @@
+---
+- name: Azure MySQL Immutable Infrastructure Setup
+  hosts: azure_mysql
+  become: yes
+  vars:
+    mysql_root_password: "AzureMySQL2024!"
+    mysql_data_device: "/dev/sdc"
+    mysql_data_mount: "/var/lib/mysql"
+  
+  tasks:
+    - name: Wait for cloud-init to complete
+      command: cloud-init status --wait
+      register: cloud_init_result
+      changed_when: false
+      failed_when: false
+      retries: 60
+      delay: 5
+      until: "'done' in cloud_init_result.stdout or 'disabled' in cloud_init_result.stdout"
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install MySQL server and Python MySQL library
+      apt:
+        name:
+          - mysql-server
+          - python3-mysqldb
+        state: present
+
+    - name: Stop MySQL service
+      systemd:
+        name: mysql
+        state: stopped
+
+    - name: Check if data disk is already formatted
+      command: "blkid {{ mysql_data_device }}"
+      register: disk_format_check
+      changed_when: false
+      failed_when: false
+
+    - name: Format data disk as ext4 (only if new)
+      filesystem:
+        fstype: ext4
+        dev: "{{ mysql_data_device }}"
+      when: disk_format_check.rc != 0
+
+    - name: Ensure MySQL data directory exists
+      file:
+        path: "{{ mysql_data_mount }}"
+        state: directory
+        mode: '0755'
+
+    - name: Mount data disk to /var/lib/mysql
+      mount:
+        path: "{{ mysql_data_mount }}"
+        src: "{{ mysql_data_device }}"
+        fstype: ext4
+        opts: defaults,noatime
+        state: mounted
+
+    - name: Set ownership on MySQL data directory
+      file:
+        path: "{{ mysql_data_mount }}"
+        owner: mysql
+        group: mysql
+        mode: '0750'
+        recurse: no
+
+    - name: Check if MySQL data directory is empty
+      find:
+        paths: "{{ mysql_data_mount }}"
+        file_type: any
+      register: mysql_data_contents
+
+    - name: Initialize MySQL data directory (only if empty)
+      command: mysqld --initialize-insecure --user=mysql
+      args:
+        chdir: "{{ mysql_data_mount }}"
+      when: mysql_data_contents.matched == 0
+
+    - name: Start and enable MySQL service
+      systemd:
+        name: mysql
+        state: started
+        enabled: yes
+
+    - name: Wait for MySQL to be ready
+      wait_for:
+        port: 3306
+        delay: 5
+        timeout: 60
+
+    - name: Set MySQL root password
+      mysql_user:
+        name: root
+        host: localhost
+        password: "{{ mysql_root_password }}"
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+        priv: "*.*:ALL,GRANT"
+      no_log: true
+
+    - name: Configure MySQL for remote connections
+      lineinfile:
+        path: /etc/mysql/mysql.conf.d/mysqld.cnf
+        regexp: '^bind-address'
+        line: 'bind-address = 0.0.0.0'
+        backup: yes
+      notify: Restart MySQL
+
+    - name: Create remote root user (for testing)
+      mysql_user:
+        name: root
+        host: '%'
+        password: "{{ mysql_root_password }}"
+        login_user: root
+        login_password: "{{ mysql_root_password }}"
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+        priv: "*.*:ALL,GRANT"
+      no_log: true
+      ignore_errors: yes
+
+  handlers:
+    - name: Restart MySQL
+      systemd:
+        name: mysql
+        state: restarted

@@ -1,375 +1,433 @@
 # Azure IaC Lab – Raspberry Pi Docker
 
+![Status](https://img.shields.io/badge/status-active-success.svg)
+![Version](https://img.shields.io/badge/version-10.0-blue.svg)
+![Cost](https://img.shields.io/badge/cost-%C2%A30.00-brightgreen.svg)
+![Platform](https://img.shields.io/badge/platform-Azure-blue.svg)
+
 Terraform-managed Azure infrastructure deployed from a Raspberry Pi 5 Docker container. Demonstrates hybrid cloud IaC patterns using the same management server for both on-premises (Proxmox) and cloud (Azure) infrastructure.
 
-## Overview
+---
 
-This repository contains the Azure component of a hybrid cloud Infrastructure as Code lab. The complete setup manages:
-- **8 VMs on Proxmox** (self-hosted Dell Optiplex 9010)
-- **1 VM on Azure** (B1s free tier)
-- **All from a single Raspberry Pi 5** (Dockerized VS Code)
+## 🎉 V10.0: Azure MySQL Immutable Infrastructure
 
-**Cost:** £0.00 within Azure Free Trial limits
+**NEW: Enterprise-grade disaster recovery with persistent data!**
 
-## Quick Start
+Complete MySQL deployment on Azure with:
+- ✅ **Zero data loss** - Validated with automated testing
+- ✅ **Sub-7-minute recovery** - Complete VM rebuild
+- ✅ **Dual-disk architecture** - OS disk (disposable) + Data disk (persistent)
+- ✅ **Automated DR testing** - 7-phase validation script
+- ✅ **£0.00 cost** - Within Azure Free Tier
 
-### Prerequisites
+**See:** [`mysql/` directory](mysql/) for complete deployment guide
+
+---
+
+## 📂 Repository Structure
+
+```
+azure-iac-lab/
+├── README.md                    # This file
+├── terraform/                   # Simple B1s test VM (v9.0)
+│   └── main.tf
+└── mysql/                       # MySQL immutable infrastructure (v10.0)
+    ├── README.md                # Complete deployment guide
+    ├── azure-mysql.tf           # Terraform configuration
+    ├── azure-mysql-immutable.yml # Ansible playbook
+    ├── test-azure-mysql-dr.sh   # Automated DR test
+    └── inventory.ini            # Created during deployment
+```
+
+---
+
+## 🚀 Quick Start
+
+### Option 1: Simple Test VM (v9.0)
+
+Deploy a basic B1s Ubuntu VM to test Azure:
 
 ```bash
-# Inside Raspberry Pi Docker container (linuxserver/code-server)
-apt update && apt install -y ca-certificates curl gnupg unzip
+cd terraform
+terraform init
+terraform apply -auto-approve
 
+# Connect
+ssh -i ~/.ssh/id_rsa_azure azureuser@$(terraform output -raw public_ip)
+
+# Cleanup
+terraform destroy -auto-approve
+```
+
+### Option 2: MySQL with Immutable Infrastructure (v10.0)
+
+Deploy MySQL with persistent data that survives VM destruction:
+
+```bash
+cd mysql
+terraform init
+terraform apply -auto-approve
+
+# Configure MySQL
+export VM_IP=$(terraform output -raw public_ip)
+cat > inventory.ini << EOF
+[azure_mysql]
+azure-mysql-01 ansible_host=${VM_IP} ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/id_rsa_azure
+EOF
+
+ansible-playbook -i inventory.ini azure-mysql-immutable.yml
+
+# Test disaster recovery
+./test-azure-mysql-dr.sh
+
+# Cleanup (see mysql/README.md for details)
+```
+
+---
+
+## 🏗️ What's Deployed
+
+### Simple Test VM (terraform/)
+
+| Resource | Type | Purpose |
+|----------|------|---------|
+| Resource Group | pi-rg | Container for all resources |
+| Virtual Network | 10.0.0.0/16 | Network isolation |
+| Public IP | Standard SKU | SSH access |
+| NSG | SSH (port 22) | Security |
+| VM | B1s Ubuntu 20.04 | Test instance |
+
+**Cost:** £0 (within 750h/month free tier)
+
+### MySQL Infrastructure (mysql/)
+
+| Resource | Type | Purpose |
+|----------|------|---------|
+| Resource Group | mysql-immutable-rg | Container |
+| Virtual Network | 10.1.0.0/16 | Network |
+| Public IP | Standard SKU | SSH + MySQL access |
+| NSG | SSH (22) + MySQL (3306) | Security |
+| VM | B1s Ubuntu 20.04 | MySQL server |
+| OS Disk | 30GB StandardSSD | Operating system (disposable) |
+| Data Disk | 10GB StandardSSD | MySQL data (persistent) |
+
+**Cost:** £0 (within free tier)
+
+---
+
+## 🎯 Key Features
+
+### Immutable Infrastructure Pattern
+
+The MySQL deployment demonstrates:
+
+- **Disposable VMs** - Entire VM can be destroyed and rebuilt
+- **Persistent Data** - Data survives on separate managed disk
+- **Automated Recovery** - Ansible reconfigures everything
+- **Zero Data Loss** - Validated with test records
+- **Terraform Lifecycle Rules** - `prevent_destroy` protects data disk
+
+**Architecture:**
+
+```
+┌─────────────────────────────────────────┐
+│ azure-mysql-01 (B1s VM)                 │
+│                                         │
+│ ┌──────────────┐  ┌──────────────────┐ │
+│ │ OS Disk      │  │ Data Disk        │ │
+│ │ 30GB SSD     │  │ 10GB SSD         │ │
+│ │              │  │                  │ │
+│ │ DISPOSABLE   │  │ PERSISTENT       │ │
+│ │              │  │ prevent_destroy  │ │
+│ └──────────────┘  └──────────────────┘ │
+└─────────────────────────────────────────┘
+```
+
+### Automated Disaster Recovery Testing
+
+The `test-azure-mysql-dr.sh` script validates:
+
+1. ✅ Creates test database with 3 records
+2. ✅ Destroys VM completely (OS disk deleted)
+3. ✅ Recreates VM from scratch
+4. ✅ Handles SSH host key changes
+5. ✅ Reconfigures MySQL via Ansible
+6. ✅ Verifies all 3 records survived
+
+**Recovery Time:** 5-7 minutes with zero data loss
+
+---
+
+## 📋 Prerequisites
+
+### On Your Raspberry Pi Docker Container
+
+```bash
 # Install Azure CLI
 curl -sL https://aka.ms/InstallAzureCLIDeb | bash
 
-# Install Terraform (ARM64 for Raspberry Pi)
+# Install Terraform (ARM64)
 wget https://releases.hashicorp.com/terraform/1.9.5/terraform_1.9.5_linux_arm64.zip
 unzip terraform_*.zip && mv terraform /usr/local/bin/
 
-# Generate RSA SSH key (Azure requirement - ed25519 not supported)
+# Install Ansible
+apt update && apt install -y ansible
+pip3 install pymysql
+
+# Generate RSA SSH key (Azure requirement)
 ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa_azure -N ""
 ```
 
-### Azure Login
+### Azure Account Setup
 
 ```bash
-# Device code login (opens browser on your MacBook)
+# Login to Azure
 az login --use-device-code
 
-# Set subscription (replace with your subscription ID)
-az account set --subscription cd33285c-0704-475a-ba7a-87de377a329f
+# Set your subscription
+az account set --subscription <YOUR_SUBSCRIPTION_ID>
 
 # Verify
 az account show --output table
 ```
 
-### Deploy
+---
 
-```bash
-cd terraform
-terraform init
-terraform plan
-terraform apply -auto-approve
-```
+## 🎓 What You'll Learn
 
-**Deployment time:** ~2-3 minutes
+### Azure-Specific Skills
 
-**Output:**
-```
-public_ip = "51.142.199.97"
-ssh = "ssh -i ~/.ssh/id_rsa_azure azureuser@51.142.199.97"
-```
+- **Managed Disks** - Lifecycle management and persistence
+- **Network Security Groups** - Terraform-managed firewall rules
+- **Public IP Types** - Standard vs Basic SKU
+- **Resource Groups** - Organization and cleanup
+- **Azure CLI** - Automation and scripting
+- **Free Tier Management** - Cost optimization
 
-### Connect
+### IaC Patterns
 
-```bash
-ssh -i ~/.ssh/id_rsa_azure azureuser@$(terraform output -raw public_ip)
-```
+- **Terraform Multi-Provider** - Manage Proxmox + Azure
+- **Lifecycle Rules** - `prevent_destroy` for data protection
+- **State Management** - Separate states per environment
+- **Output Variables** - Dynamic configuration
+- **Resource Dependencies** - Proper ordering
 
-You're in! 🎉
+### DevOps Practices
 
-```
-Welcome to Ubuntu 20.04.6 LTS (GNU/Linux 5.15.0-1089-azure x86_64)
-
-azureuser@pi-ubuntu-01:~$ 
-```
-
-### Clean Up
-
-**IMPORTANT:** Always destroy resources to stay within free tier
-
-```bash
-terraform destroy -auto-approve
-```
-
-**Destroy time:** ~5-10 minutes (removes all 9 resources)
+- **Idempotent Configuration** - Ansible playbooks that work on re-runs
+- **Automated Testing** - DR validation scripts
+- **Infrastructure Testing** - Validate complete workflows
+- **Documentation as Code** - Comprehensive guides
+- **Version Control** - Git workflow best practices
 
 ---
 
-## Architecture
+## 🔧 Architecture Decisions
 
-### Infrastructure Components
+### Why Separate Directories?
 
-```
-┌─────────────────────────────────────┐
-│  Azure (UK South Region)            │
-│                                     │
-│  Resource Group: pi-rg              │
-│  ├── Virtual Network (10.0.0.0/16)  │
-│  │   └── Subnet (10.0.1.0/24)       │
-│  ├── Public IP (Standard SKU)       │
-│  ├── Network Interface               │
-│  ├── Network Security Group          │
-│  │   └── SSH Rule (port 22)         │
-│  └── Virtual Machine                │
-│      ├── Size: Standard_B1s         │
-│      ├── OS: Ubuntu 20.04 LTS       │
-│      └── Disk: 30GB StandardSSD     │
-└─────────────────────────────────────┘
-```
+- **`terraform/`** - Quick Azure testing (simple VM)
+- **`mysql/`** - Complex pattern (immutable infrastructure)
+- Each has separate Terraform state
+- Clean separation of concerns
+- Easy to understand and maintain
 
-### VM Specifications
+### Why `/dev/sdc` for Data Disk?
 
-| Component | Value |
-|-----------|-------|
-| **Size** | Standard_B1s (1 vCPU, 1 GiB RAM) |
-| **OS** | Ubuntu 20.04 LTS (Focal Fossa) |
-| **Image** | Canonical:0001-com-ubuntu-server-focal:20_04-lts-gen2:latest |
-| **Storage** | 30GB StandardSSD_LRS |
-| **Network** | Standard SKU Public IP + NSG |
-| **Region** | UK South |
-| **Authentication** | RSA SSH key (password disabled) |
+Azure reserves `/dev/sdb` for temporary storage. Data disks appear as:
+- `/dev/sdc` - First data disk (LUN 0)
+- `/dev/sdd` - Second data disk (LUN 1)
+- etc.
+
+This differs from Proxmox where data disks are `/dev/sdb`.
+
+### Why Standard SKU Public IP?
+
+Azure Free Trial has quota limitations:
+- Basic SKU Public IPs: 0 available
+- Standard SKU Public IPs: Within free tier limits
+- Standard SKU required for deployment
 
 ---
 
-## Cost Breakdown
+## 💰 Cost Management
 
 ### Azure Free Tier Limits
 
-| Resource | Free Tier | Our Usage | Status |
-|----------|-----------|-----------|--------|
-| **B1s VM** | 750 hours/month (12 months) | Deploy on-demand | ✅ Free |
-| **Storage** | 64GB managed disk (12 months) | 30GB | ✅ Free |
-| **Public IP** | Included with VM hours | 1 Standard SKU | ✅ Free |
-| **Outbound Data** | 15GB/month | <1GB | ✅ Free |
-| **NSG** | Unlimited | 1 | ✅ Free |
+**12-Month Free Services:**
+- 750 hours/month B1s VM
+- 64GB managed disk storage
+- 15GB outbound data transfer
 
-**Total Monthly Cost:** £0.00 (within free tier)
+**Always Free:**
+- First 5GB blob storage
+- 10 web/mobile/API apps
+- 1M Azure Functions requests
 
-**Key:** Destroy resources when not in use to conserve the 750-hour limit (deploy for learning, destroy after session).
+### Current Usage
 
----
+| Service | Usage | Free Limit | Status |
+|---------|-------|------------|--------|
+| B1s VM | ~15 hours (testing) | 750h/month | ✅ Safe |
+| Storage | 40GB (OS + data) | 64GB | ✅ Safe |
+| Bandwidth | <1GB | 15GB/month | ✅ Safe |
 
-## Key Features
-
-### Terraform-Managed Infrastructure
-
-✅ **All resources in code** - No manual Azure Portal clicking  
-✅ **Idempotent** - Run apply multiple times safely  
-✅ **Complete destroy** - No orphaned resources  
-✅ **Version controlled** - Git-managed infrastructure  
-✅ **Repeatable** - Rebuild identical infrastructure anytime
-
-### Security Best Practices
-
-✅ **NSG with minimal rules** - Only port 22 (SSH)  
-✅ **Password authentication disabled** - SSH key only  
-✅ **RSA 4096-bit key** - Strong encryption  
-✅ **Standard SKU Public IP** - Enhanced security features  
-✅ **Latest Ubuntu LTS** - Security patches up-to-date
-
-### Hybrid Cloud Ready
-
-✅ **Same management plane** - Raspberry Pi manages Proxmox + Azure  
-✅ **Consistent workflow** - Same Terraform/Ansible patterns  
-✅ **Portable skills** - Learn once, deploy anywhere  
-✅ **Cost comparison** - Compare self-hosted vs cloud
+**Total Cost:** £0.00 ✅
 
 ---
 
-## File Structure
+## 📊 Performance Metrics
 
-```
-azure-iac-lab/
-├── README.md              # This file
-└── terraform/
-    └── main.tf           # Complete infrastructure definition
-```
+### Deployment Times
 
-### main.tf Sections
+- **Simple VM:** 2-3 minutes
+- **MySQL VM:** 2-3 minutes
+- **Ansible Config:** 2-3 minutes (first run)
+- **Ansible Config:** 1-2 minutes (subsequent)
 
-```hcl
-terraform {}              # Provider configuration
-resource "azurerm_resource_group" {}  # Resource Group
-resource "azurerm_virtual_network" {}  # VNet + Subnet
-resource "azurerm_public_ip" {}       # Standard SKU Public IP
-resource "azurerm_network_interface" {}  # NIC
-resource "azurerm_network_security_group" {}  # NSG
-resource "azurerm_network_interface_security_group_association" {}  # NSG Association
-resource "azurerm_network_security_rule" {}  # SSH Rule
-resource "azurerm_linux_virtual_machine" {}  # B1s Ubuntu VM
-output "public_ip" {}     # Display public IP
-output "ssh" {}           # Display SSH command
-```
+### Disaster Recovery
+
+- **VM Destruction:** 30-45 seconds
+- **VM Recreation:** 2-3 minutes
+- **Ansible Reconfig:** 2-3 minutes
+- **Total DR Time:** 5-7 minutes
+
+### Comparison: Proxmox vs Azure
+
+| Metric | Proxmox | Azure |
+|--------|---------|-------|
+| Deploy Time | 2-3 min | 2-3 min |
+| DR Time | 5-6 min | 5-7 min |
+| Cost/Month | £0 (self-hosted) | £0 (free tier) |
+| Complexity | Medium | Medium |
+
+**Conclusion:** Comparable performance, both cost-free for learning!
 
 ---
 
-## Troubleshooting
+## 🐛 Troubleshooting
 
 ### Common Issues
 
-#### ❌ "ssh-ed25519 SSH key is not supported"
-
-**Cause:** Azure only accepts RSA keys
-
-**Fix:**
+**Issue: "ssh-ed25519 SSH key is not supported"**
 ```bash
+# Solution: Use RSA keys
 ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa_azure -N ""
 ```
 
----
-
-#### ❌ "IPv4BasicSkuPublicIpCountLimitReached"
-
-**Cause:** Azure Free Trial limits Basic SKU Public IPs to 0 in UK South
-
-**Fix:** Already configured correctly - we use Standard SKU:
-```hcl
-resource "azurerm_public_ip" "pi" {
-  allocation_method = "Static"
-  sku              = "Standard"  # ← Must be Standard
-}
-```
-
----
-
-#### ❌ "PlatformImageNotFound: Canonical:UbuntuServer:22_04-lts-gen2"
-
-**Cause:** Image not available in UK South for free tier
-
-**Fix:** Already configured correctly - we use:
-```hcl
-source_image_reference {
-  offer = "0001-com-ubuntu-server-focal"  # ← Correct offer
-  sku   = "20_04-lts-gen2"
-}
-```
-
----
-
-#### ❌ SSH connection refused
-
-**Cause:** NSG not allowing port 22
-
-**Verify:**
+**Issue: "IPv4BasicSkuPublicIpCountLimitReached"**
 ```bash
-az network nsg rule list --resource-group pi-rg --nsg-name pi-nsg --output table
+# Solution: Use Standard SKU
+# In Terraform: sku = "Standard", allocation_method = "Static"
 ```
 
-**Expected:**
-```
-Name       Priority  SourcePortRange  DestinationPortRange  Protocol  Access
----------  --------  ---------------  --------------------  --------  ------
-AllowSSH   100       *                22                    Tcp       Allow
-```
-
----
-
-#### ❌ Resource group won't delete
-
-**Cause:** Orphaned resources created via `az cli` (not Terraform)
-
-**Fix:**
+**Issue: "MySQL won't start after rebuild"**
 ```bash
-# List all resources
-az resource list --resource-group pi-rg --output table
-
-# Delete orphans manually
-az network nsg delete --resource-group pi-rg --name <orphan-nsg-name>
-
-# Retry Terraform destroy
-terraform destroy -auto-approve
+# Solution: Remove lost+found directory
+ssh -i ~/.ssh/id_rsa_azure azureuser@<IP>
+sudo rm -rf /var/lib/mysql/lost+found
+sudo mysqld --initialize-insecure --user=mysql
+sudo systemctl start mysql
 ```
 
-**Prevention:** Always use Terraform, never `az cli` for resource creation.
+**Issue: "SSH host key verification failed"**
+```bash
+# Solution: Remove old host key
+ssh-keygen -f ~/.ssh/known_hosts -R <VM_IP>
+```
+
+See [mysql/README.md](mysql/README.md) for complete troubleshooting guide.
 
 ---
 
-## Learning Path
+## 📖 Documentation
 
-### What You've Learned
+### Complete Guides
 
-✅ Azure CLI installation and authentication  
-✅ Terraform Azure provider configuration  
-✅ Azure networking (VNet, Subnet, NSG, Public IP)  
-✅ B1s VM deployment (free tier)  
-✅ SSH key management (RSA for Azure)  
-✅ Complete infrastructure lifecycle (create/destroy)  
-✅ Hybrid cloud management patterns
+- **[MySQL Deployment Guide](mysql/README.md)** - Complete MySQL setup and DR testing
+- **[Proxmox Lab](https://github.com/caspargibilaro/proxmox-iac-lab)** - On-premises infrastructure
+- **[V10.0 Documentation](https://github.com/caspargibilaro/proxmox-iac-lab/blob/main/Proxmox%20%2B%20Terraform%20%2B%20Ansible%20IaC%20Lab%20V10.pdf)** - Complete hybrid cloud guide
 
-### Next Steps
-
-1. **Add Ansible Configuration**
-   - Install packages (nginx, MySQL)
-   - Deploy applications
-   - Manage configuration
-
-2. **Deploy MySQL with Persistent Disk**
-   - Add data disk (managed disk)
-   - Mount to /var/lib/mysql
-   - Test immutable infrastructure pattern
-
-3. **Kubernetes on Azure**
-   - Deploy AKS (Azure Kubernetes Service)
-   - Compare with K3s on Proxmox
-   - Multi-cloud workload deployment
-
-4. **Monitoring & Observability**
-   - Azure Monitor
-   - Log Analytics
-   - Application Insights
-
-5. **CI/CD Integration**
-   - GitHub Actions
-   - Deploy on commit
-   - Automated testing
-
----
-
-## Related Resources
-
-### Documentation
+### Quick References
 
 - **Terraform Azure Provider:** https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs
-- **Azure CLI:** https://learn.microsoft.com/en-us/cli/azure/
+- **Azure CLI Reference:** https://docs.microsoft.com/en-us/cli/azure/
 - **Azure Free Tier:** https://azure.microsoft.com/en-us/pricing/free-services/
-- **Ubuntu on Azure:** https://ubuntu.com/azure
-
-### Related Repositories
-
-- **Proxmox IaC Lab:** https://github.com/caspargibilaro/proxmox-iac-lab
-  - 8 VMs (Ubuntu, Windows, K3s, MySQL)
-  - Immutable infrastructure patterns
-  - Disaster recovery testing
-  - Complete v9.0 documentation
-
-### Certifications
-
-- **Azure Fundamentals (AZ-900):** https://learn.microsoft.com/en-us/certifications/azure-fundamentals/
-- **Terraform Associate:** https://www.hashicorp.com/certification/terraform-associate
 
 ---
 
-## Support
+## 🎯 Next Steps
 
-### Getting Help
+### Expand Your Azure Skills
 
-- **Issues:** Open an issue in this repository
-- **Discussions:** Use GitHub Discussions
-- **Contact:** caspar.gibilaro@gmail.com
+1. **Multi-Region Deployment** - UK South + North Europe
+2. **Database Replication** - MySQL replication across regions
+3. **Azure Kubernetes Service (AKS)** - Managed Kubernetes
+4. **Azure DevOps** - CI/CD pipelines
+5. **Azure Monitor** - Observability and alerting
+6. **Azure Key Vault** - Secrets management
 
-### Contributing
+### Learning Paths
 
-Feel free to fork, modify, and submit PRs! This is a learning project - all improvements welcome.
+- **AZ-900:** Azure Fundamentals
+- **AZ-104:** Azure Administrator
+- **AZ-305:** Azure Solutions Architect
+- **Terraform Associate:** HashiCorp certification
 
 ---
 
-## License
+## 🤝 Related Projects
+
+- **[Proxmox IaC Lab](https://github.com/caspargibilaro/proxmox-iac-lab)** - On-premises infrastructure with K3s, MySQL, Windows VMs
+- **Hybrid Cloud Management** - Single Raspberry Pi managing both Proxmox and Azure
+- **Version History** - V1.0 (basic VMs) → V10.0 (hybrid cloud DR)
+
+---
+
+## 📄 License
 
 Educational use - free to use, modify, and share with attribution.
 
 ---
 
-## Acknowledgments
+## �� Acknowledgments
 
-- **Microsoft Azure** for free tier learning opportunities
-- **Terraform** by HashiCorp for infrastructure as code
-- **Canonical** for Ubuntu on Azure
-- **The r/homelab community** for inspiration
-- **Claude AI** for documentation assistance
+- **Microsoft Azure** - Free tier learning opportunities
+- **HashiCorp** - Terraform platform
+- **Red Hat** - Ansible automation
+- **r/azure** - Community support
+- **Claude AI (Anthropic)** - Assistance with v9.0 and v10.0 development
 
 ---
 
-**🚀 You're now running hybrid cloud IaC from a Raspberry Pi!**
+## 📞 Contact
 
-Check out the [full v9.0 documentation](https://github.com/caspargibilaro/proxmox-iac-lab) for the complete Proxmox + Azure hybrid cloud guide.
+**Author:** Caspar Gibilaro  
+**Email:** caspar.gibilaro@gmail.com  
+**GitHub:** [@caspargibilaro](https://github.com/caspargibilaro)
+
+---
+
+## ⭐ Project Highlights
+
+**What Makes This Special:**
+
+- ✅ Complete hybrid cloud management from Raspberry Pi
+- ✅ Zero cost learning environment (Azure Free Tier)
+- ✅ Production-grade patterns (immutable infrastructure)
+- ✅ Automated disaster recovery with validation
+- ✅ Comprehensive documentation
+- ✅ Version controlled and reproducible
+
+**From v9.0 to v10.0:**
+- Started with simple test VM
+- Evolved to enterprise DR patterns
+- Validated zero data loss scenarios
+- Documented every step
+- Maintained £0.00 cost
+
+---
+
+**Built with ❤️ on a Raspberry Pi 5**
+
+*Demonstrating that enterprise-grade cloud infrastructure can be learned and practiced at zero cost.*
